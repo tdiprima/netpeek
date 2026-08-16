@@ -118,4 +118,4 @@ Streams connection events as they happen. New connections print in green, ended 
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 Tammy DiPrima
