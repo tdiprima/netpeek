@@ -1,0 +1,134 @@
+use crate::connection::{self, Protocol};
+use crate::process;
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct BaselineEntry {
+    port: u16,
+    protocol: Protocol,
+    process_name: String,
+    local_address: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Baseline {
+    timestamp: String,
+    hostname: String,
+    entries: Vec<BaselineEntry>,
+}
+
+fn baseline_path() -> PathBuf {
+    let config_dir = dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("/etc"))
+        .join("netpeek");
+    fs::create_dir_all(&config_dir).ok();
+    config_dir.join("baseline.json")
+}
+
+pub fn save() -> anyhow::Result<()> {
+    let connections = connection::gather_all()?;
+    let inode_map = process::map_inodes_to_processes();
+
+    let entries: Vec<BaselineEntry> = connections
+        .iter()
+        .filter(|c| c.is_listening())
+        .map(|conn| {
+            let process_name = inode_map
+                .get(&conn.inode)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "unknown".to_string());
+            BaselineEntry {
+                port: conn.local_port,
+                protocol: conn.protocol,
+                process_name,
+                local_address: conn.local_address.to_string(),
+            }
+        })
+        .collect();
+
+    let hostname = hostname::get()
+        .map(|h| h.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+
+    let baseline = Baseline {
+        timestamp: chrono::Local::now().to_rfc3339(),
+        hostname,
+        entries,
+    };
+
+    let path = baseline_path();
+    let json = serde_json::to_string_pretty(&baseline)?;
+    fs::write(&path, json)?;
+
+    println!("Baseline saved to {}", path.display());
+    println!("  {} listening services recorded", baseline.entries.len());
+
+    Ok(())
+}
+
+pub fn check() -> anyhow::Result<()> {
+    let path = baseline_path();
+    let baseline_json = fs::read_to_string(&path)
+        .map_err(|_| anyhow::anyhow!("No baseline found. Run 'netpeek baseline save' first."))?;
+
+    let baseline: Baseline = serde_json::from_str(&baseline_json)?;
+
+    let connections = connection::gather_all()?;
+    let inode_map = process::map_inodes_to_processes();
+
+    let current_listeners: Vec<BaselineEntry> = connections
+        .iter()
+        .filter(|c| c.is_listening())
+        .map(|conn| {
+            let process_name = inode_map
+                .get(&conn.inode)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "unknown".to_string());
+            BaselineEntry {
+                port: conn.local_port,
+                protocol: conn.protocol,
+                process_name,
+                local_address: conn.local_address.to_string(),
+            }
+        })
+        .collect();
+
+    println!("\nNETWORK CHANGES SINCE {}\n", baseline.timestamp);
+
+    let mut changes_found = false;
+
+    for current in &current_listeners {
+        let is_new = !baseline
+            .entries
+            .iter()
+            .any(|b| b.port == current.port && b.protocol == current.protocol);
+        if is_new {
+            changes_found = true;
+            println!("\x1b[32mNEW LISTENING SERVICE\x1b[0m");
+            println!("  + {}/{}", current.port, current.protocol);
+            println!("  process: {}", current.process_name);
+            println!("  address: {}\n", current.local_address);
+        }
+    }
+
+    for saved in &baseline.entries {
+        let is_removed = !current_listeners
+            .iter()
+            .any(|c| c.port == saved.port && c.protocol == saved.protocol);
+        if is_removed {
+            changes_found = true;
+            println!("\x1b[31mREMOVED\x1b[0m");
+            println!("  - {}/{}", saved.port, saved.protocol);
+            println!("  was: {}\n", saved.process_name);
+        }
+    }
+
+    if !changes_found {
+        println!("No changes detected. Network matches baseline.");
+    }
+
+    Ok(())
+}
