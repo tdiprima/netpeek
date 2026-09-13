@@ -87,7 +87,12 @@ pub struct Connection {
 
 impl Connection {
     pub fn is_listening(&self) -> bool {
-        self.state == ConnectionState::Listen
+        match self.protocol {
+            Protocol::Tcp => self.state == ConnectionState::Listen,
+            Protocol::Udp => {
+                self.local_port != 0 && self.remote_address.is_none() && self.remote_port.is_none()
+            }
+        }
     }
 
     pub fn is_established(&self) -> bool {
@@ -138,8 +143,16 @@ fn parse_proc_net(
         let inode: u64 = fields[9].parse().unwrap_or(0);
 
         let remote_is_zero = remote_port == 0 && remote_addr.is_unspecified();
-        let remote_address = if remote_is_zero { None } else { Some(remote_addr) };
-        let remote_port_opt = if remote_is_zero { None } else { Some(remote_port) };
+        let remote_address = if remote_is_zero {
+            None
+        } else {
+            Some(remote_addr)
+        };
+        let remote_port_opt = if remote_is_zero {
+            None
+        } else {
+            Some(remote_port)
+        };
 
         connections.push(Connection {
             protocol,
@@ -254,7 +267,10 @@ mod tests {
     #[test]
     fn state_from_hex() {
         assert_eq!(ConnectionState::from_hex("0A"), ConnectionState::Listen);
-        assert_eq!(ConnectionState::from_hex("01"), ConnectionState::Established);
+        assert_eq!(
+            ConnectionState::from_hex("01"),
+            ConnectionState::Established
+        );
         assert_eq!(ConnectionState::from_hex("06"), ConnectionState::TimeWait);
         assert_eq!(ConnectionState::from_hex("FF"), ConnectionState::Unknown);
     }
@@ -269,14 +285,52 @@ mod tests {
         let connections = parse_proc_net(sample, Protocol::Tcp, false).unwrap();
         assert_eq!(connections.len(), 2);
 
-        assert_eq!(connections[0].local_address, IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)));
+        assert_eq!(
+            connections[0].local_address,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
+        );
         assert_eq!(connections[0].local_port, 3306);
         assert_eq!(connections[0].state, ConnectionState::Listen);
         assert!(connections[0].remote_address.is_none());
 
-        assert_eq!(connections[1].local_address, IpAddr::V4(Ipv4Addr::new(10, 20, 0, 4)));
+        assert_eq!(
+            connections[1].local_address,
+            IpAddr::V4(Ipv4Addr::new(10, 20, 0, 4))
+        );
         assert_eq!(connections[1].local_port, 443);
         assert_eq!(connections[1].state, ConnectionState::Established);
         assert!(connections[1].remote_address.is_some());
+    }
+
+    #[test]
+    fn udp_bound_socket_is_listening() {
+        let conn = Connection {
+            protocol: Protocol::Udp,
+            local_address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            local_port: 53,
+            remote_address: None,
+            remote_port: None,
+            state: ConnectionState::Close,
+            inode: 12345,
+            uid: 1000,
+        };
+
+        assert!(conn.is_listening());
+    }
+
+    #[test]
+    fn udp_connected_socket_is_not_listening() {
+        let conn = Connection {
+            protocol: Protocol::Udp,
+            local_address: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
+            local_port: 53000,
+            remote_address: Some(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
+            remote_port: Some(53),
+            state: ConnectionState::Established,
+            inode: 12345,
+            uid: 1000,
+        };
+
+        assert!(!conn.is_listening());
     }
 }

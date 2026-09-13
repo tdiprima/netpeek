@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct BaselineEntry {
     port: u16,
     protocol: Protocol,
@@ -101,10 +101,7 @@ pub fn check() -> anyhow::Result<()> {
     let mut changes_found = false;
 
     for current in &current_listeners {
-        let is_new = !baseline
-            .entries
-            .iter()
-            .any(|b| b.port == current.port && b.protocol == current.protocol);
+        let is_new = !baseline.entries.iter().any(|b| same_entry(b, current));
         if is_new {
             changes_found = true;
             println!("\x1b[32mNEW LISTENING SERVICE\x1b[0m");
@@ -115,9 +112,7 @@ pub fn check() -> anyhow::Result<()> {
     }
 
     for saved in &baseline.entries {
-        let is_removed = !current_listeners
-            .iter()
-            .any(|c| c.port == saved.port && c.protocol == saved.protocol);
+        let is_removed = !current_listeners.iter().any(|c| same_entry(saved, c));
         if is_removed {
             changes_found = true;
             println!("\x1b[31mREMOVED\x1b[0m");
@@ -131,4 +126,43 @@ pub fn check() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn same_entry(left: &BaselineEntry, right: &BaselineEntry) -> bool {
+    left == right
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(
+        port: u16,
+        protocol: Protocol,
+        process_name: &str,
+        local_address: &str,
+    ) -> BaselineEntry {
+        BaselineEntry {
+            port,
+            protocol,
+            process_name: process_name.to_string(),
+            local_address: local_address.to_string(),
+        }
+    }
+
+    #[test]
+    fn baseline_entry_match_includes_local_address() {
+        let saved = entry(5432, Protocol::Tcp, "postgres", "127.0.0.1");
+        let exposed = entry(5432, Protocol::Tcp, "postgres", "0.0.0.0");
+
+        assert!(!same_entry(&saved, &exposed));
+    }
+
+    #[test]
+    fn baseline_entry_match_includes_process_name() {
+        let saved = entry(8080, Protocol::Tcp, "nginx", "0.0.0.0");
+        let replacement = entry(8080, Protocol::Tcp, "python3", "0.0.0.0");
+
+        assert!(!same_entry(&saved, &replacement));
+    }
 }

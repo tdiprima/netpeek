@@ -1,17 +1,17 @@
 use crate::connection::{self, Connection, ConnectionState};
 use crate::process::{self, ProcessInfo};
 
+use crossterm::ExecutableCommand;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use crossterm::ExecutableCommand;
+use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
-use ratatui::Terminal;
 
 use std::collections::HashMap;
 use std::io::stdout;
@@ -105,13 +105,19 @@ impl App {
 
     fn selected_connection(&self) -> Option<&Connection> {
         let filtered = self.filtered_connections();
-        self.table_state.selected().and_then(|i| filtered.get(i).copied())
+        self.table_state
+            .selected()
+            .and_then(|i| filtered.get(i).copied())
     }
 
     fn stats(&self) -> (usize, usize, usize, usize) {
         let total = self.connections.len();
         let listening = self.connections.iter().filter(|c| c.is_listening()).count();
-        let established = self.connections.iter().filter(|c| c.is_established()).count();
+        let established = self
+            .connections
+            .iter()
+            .filter(|c| c.is_established())
+            .count();
         let other = total - listening - established;
         (total, listening, established, other)
     }
@@ -138,10 +144,10 @@ fn run_app() -> anyhow::Result<()> {
     loop {
         terminal.draw(|frame| draw(frame, &mut app))?;
 
-        if event::poll(Duration::from_millis(100))? {
-            if let Event::Key(key) = event::read()? {
-                handle_input(&mut app, key.code, key.modifiers);
-            }
+        if event::poll(Duration::from_millis(100))?
+            && let Event::Key(key) = event::read()?
+        {
+            handle_input(&mut app, key.code, key.modifiers);
         }
 
         if app.should_quit {

@@ -8,7 +8,11 @@ mod tui;
 mod watch;
 
 #[derive(Parser)]
-#[command(name = "netpeek", version, about = "Security-aware network connection viewer")]
+#[command(
+    name = "netpeek",
+    version,
+    about = "Security-aware network connection viewer"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,

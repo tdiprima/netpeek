@@ -76,7 +76,10 @@ pub fn run() -> anyhow::Result<()> {
         .iter()
         .filter(|f| matches!(f.severity, Severity::Ok))
         .count();
-    println!("\nSummary: {} warnings, {} checks passed", warning_count, ok_count);
+    println!(
+        "\nSummary: {} warnings, {} checks passed",
+        warning_count, ok_count
+    );
 
     Ok(())
 }
@@ -139,22 +142,22 @@ fn check_suspicious_outbound(
     findings: &mut Vec<AuditFinding>,
 ) {
     for conn in established {
-        if let Some(remote_port) = conn.remote_port {
-            if SUSPICIOUS_PORTS.contains(&remote_port) {
-                let process_name = inode_map
-                    .get(&conn.inode)
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("unknown");
-                let remote = conn
-                    .remote_address
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|| "unknown".to_string());
-                findings.push(AuditFinding {
-                    severity: Severity::Warning,
-                    message: "Unusual outbound connection".to_string(),
-                    detail: format!("{} -> {}:{}", process_name, remote, remote_port),
-                });
-            }
+        if let Some(remote_port) = conn.remote_port
+            && SUSPICIOUS_PORTS.contains(&remote_port)
+        {
+            let process_name = inode_map
+                .get(&conn.inode)
+                .map(|p| p.name.as_str())
+                .unwrap_or("unknown");
+            let remote = conn
+                .remote_address
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            findings.push(AuditFinding {
+                severity: Severity::Warning,
+                message: "Unusual outbound connection".to_string(),
+                detail: format!("{} -> {}:{}", process_name, remote, remote_port),
+            });
         }
     }
 }

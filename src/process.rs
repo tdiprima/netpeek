@@ -45,11 +45,10 @@ pub fn map_inodes_to_processes() -> HashMap<u64, ProcessInfo> {
             if let Some(inode_str) = link_str
                 .strip_prefix("socket:[")
                 .and_then(|s| s.strip_suffix(']'))
+                && let Ok(inode) = inode_str.parse::<u64>()
             {
-                if let Ok(inode) = inode_str.parse::<u64>() {
-                    let info = process_info.get_or_insert_with(|| read_process_info(pid));
-                    inode_map.insert(inode, info.clone());
-                }
+                let info = process_info.get_or_insert_with(|| read_process_info(pid));
+                inode_map.insert(inode, info.clone());
             }
         }
     }
@@ -100,12 +99,11 @@ fn resolve_uid(uid: u32) -> String {
     if let Ok(passwd) = fs::read_to_string("/etc/passwd") {
         for line in passwd.lines() {
             let fields: Vec<&str> = line.split(':').collect();
-            if fields.len() >= 3 {
-                if let Ok(file_uid) = fields[2].parse::<u32>() {
-                    if file_uid == uid {
-                        return fields[0].to_string();
-                    }
-                }
+            if fields.len() >= 3
+                && let Ok(file_uid) = fields[2].parse::<u32>()
+                && file_uid == uid
+            {
+                return fields[0].to_string();
             }
         }
     }

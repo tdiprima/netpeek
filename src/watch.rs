@@ -87,10 +87,10 @@ fn format_remote(conn: &Connection) -> String {
 }
 
 fn is_suspicious(conn: &Connection) -> bool {
-    if let Some(port) = conn.remote_port {
-        if SUSPICIOUS_PORTS.contains(&port) {
-            return true;
-        }
+    if let Some(port) = conn.remote_port
+        && SUSPICIOUS_PORTS.contains(&port)
+    {
+        return true;
     }
     if SUSPICIOUS_PORTS.contains(&conn.local_port) {
         return true;
