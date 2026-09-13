@@ -2,6 +2,7 @@ use std::fmt;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,8 +140,12 @@ fn parse_proc_net(
         let (local_addr, local_port) = parse_address(fields[1], is_ipv6)?;
         let (remote_addr, remote_port) = parse_address(fields[2], is_ipv6)?;
         let state = ConnectionState::from_hex(fields[3]);
-        let uid: u32 = fields[7].parse().unwrap_or(0);
-        let inode: u64 = fields[9].parse().unwrap_or(0);
+        let uid: u32 = fields[7]
+            .parse()
+            .with_context(|| format!("invalid uid in /proc/net row: {}", line.trim()))?;
+        let inode: u64 = fields[9]
+            .parse()
+            .with_context(|| format!("invalid inode in /proc/net row: {}", line.trim()))?;
 
         let remote_is_zero = remote_port == 0 && remote_addr.is_unspecified();
         let remote_address = if remote_is_zero {
@@ -300,6 +305,28 @@ mod tests {
         assert_eq!(connections[1].local_port, 443);
         assert_eq!(connections[1].state, ConnectionState::Established);
         assert!(connections[1].remote_address.is_some());
+    }
+
+    #[test]
+    fn invalid_uid_in_proc_net_row_errors() {
+        let sample = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:0CEA 00000000:0000 0A 00000000:00000000 00:00000000 00000000  nope        0 12345 1 0000000000000000 100 0 0 10 0";
+
+        let err = parse_proc_net(sample, Protocol::Tcp, false).unwrap_err();
+
+        assert!(err.to_string().contains("invalid uid"));
+    }
+
+    #[test]
+    fn invalid_inode_in_proc_net_row_errors() {
+        let sample = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:0CEA 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 nope 1 0000000000000000 100 0 0 10 0";
+
+        let err = parse_proc_net(sample, Protocol::Tcp, false).unwrap_err();
+
+        assert!(err.to_string().contains("invalid inode"));
     }
 
     #[test]

@@ -83,12 +83,12 @@ fn read_process_user(pid: u32) -> String {
 
     for line in status.lines() {
         if let Some(uid_str) = line.strip_prefix("Uid:") {
-            let uid: u32 = uid_str
+            return uid_str
                 .split_whitespace()
                 .next()
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            return resolve_uid(uid);
+                .map(resolve_uid)
+                .unwrap_or_else(|| "unknown".to_string());
         }
     }
 
