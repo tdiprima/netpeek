@@ -1,4 +1,4 @@
-# PortSentry
+# netpeek
 
 A security-aware network connection viewer for Linux, built in Rust.
 
@@ -8,16 +8,16 @@ When something looks wrong on a Linux server, the instinct is to start typing: `
 
 During incident response or routine hardening, the real question is rarely "what connections exist?" It's "which of these connections are unusual, and should I be worried?"
 
-## PortSentry Turns Network State Into Answers
+## netpeek Turns Network State Into Answers
 
-PortSentry reads directly from the Linux `/proc` filesystem to gather every TCP and UDP connection (IPv4 and IPv6), maps each socket to its owning process via inode resolution through `/proc/<pid>/fd`, and presents the result as an interactive terminal dashboard built with [ratatui](https://github.com/ratatui/ratatui).
+netpeek reads directly from the Linux `/proc` filesystem to gather every TCP and UDP connection (IPv4 and IPv6), maps each socket to its owning process via inode resolution through `/proc/<pid>/fd`, and presents the result as an interactive terminal dashboard built with [ratatui](https://github.com/ratatui/ratatui).
 
 Instead of raw socket tables, you get a live, searchable view of every connection alongside its process name, owning user, and connection state, color-coded by status. Press `Enter` on any row to drill into PID, full command line, and connection details.
 
-Beyond visibility, PortSentry is opinionated about security:
+Beyond visibility, netpeek is opinionated about security:
 
 - **Audit mode** scans for databases bound to any non-loopback address, SSH exposed on all interfaces, legacy services like Telnet and FTP, root-owned sockets on unprivileged ports, and connections whose remote port is commonly abused (4444, 31337, 6667, etc.). It flags findings as unusual and lets you investigate, rather than declaring anything malicious.
-- **Baseline diffing** snapshots your listening services to JSON, then compares against the current state on demand. New listener appeared since Monday? Removed service? PortSentry shows exactly what changed and which process is responsible.
+- **Baseline diffing** snapshots your listening services to JSON, then compares against the current state on demand. New listener appeared since Monday? Removed service? netpeek shows exactly what changed and which process is responsible.
 - **Watch mode** streams connection changes in real-time, logging new and ended connections with timestamps and flagging suspicious port activity.
 
 ## What It Looks Like
@@ -66,8 +66,8 @@ Summary: 3 warnings, 2 checks passed
 ### Install
 
 ```bash
-git clone https://github.com/tdiprima/PortSentry.git
-cd PortSentry
+git clone https://github.com/tdiprima/netpeek.git
+cd netpeek
 cargo build --release
 sudo cp target/release/netpeek /usr/local/bin/
 ```
