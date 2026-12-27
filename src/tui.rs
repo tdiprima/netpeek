@@ -1,6 +1,7 @@
 use crate::connection::{self, Connection, ConnectionState};
 use crate::process::{self, ProcessInfo};
 
+use chrono::{DateTime, Local};
 use crossterm::ExecutableCommand;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal::{
@@ -36,18 +37,19 @@ struct App {
     searching: bool,
     hostname: String,
     should_quit: bool,
-    stale: bool,
+    last_refresh: DateTime<Local>,
+    refresh_error: Option<String>,
 }
 
 impl App {
-    fn new() -> anyhow::Result<Self> {
+    fn new(connections: Vec<Connection>) -> Self {
         let hostname = hostname::get()
             .map(|h| h.to_string_lossy().to_string())
             .unwrap_or_else(|_| "unknown".to_string());
 
         let mut app = App {
-            connections: Vec::new(),
-            inode_map: HashMap::new(),
+            connections,
+            inode_map: process::map_inodes_to_processes(),
             table_state: TableState::default(),
             view: View::All,
             previous_view: View::All,
@@ -56,21 +58,29 @@ impl App {
             searching: false,
             hostname,
             should_quit: false,
-            stale: false,
+            last_refresh: Local::now(),
+            refresh_error: None,
         };
-        app.refresh()?;
         if !app.filtered_connections().is_empty() {
             app.table_state.select(Some(0));
         }
-        Ok(app)
+        app
     }
 
-    fn refresh(&mut self) -> anyhow::Result<()> {
-        let result = connection::gather_all();
-        self.stale = result.is_err();
-        self.connections = result?;
-        self.inode_map = process::map_inodes_to_processes();
-        Ok(())
+    fn refresh(&mut self) {
+        self.apply_refresh(connection::gather_all());
+    }
+
+    fn apply_refresh(&mut self, result: anyhow::Result<Vec<Connection>>) {
+        match result {
+            Ok(connections) => {
+                self.connections = connections;
+                self.inode_map = process::map_inodes_to_processes();
+                self.last_refresh = Local::now();
+                self.refresh_error = None;
+            }
+            Err(e) => self.refresh_error = Some(format!("{e:#}")),
+        }
     }
 
     fn filtered_connections(&self) -> Vec<&Connection> {
@@ -142,7 +152,7 @@ pub fn run() -> anyhow::Result<()> {
 fn run_app() -> anyhow::Result<()> {
     let backend = CrosstermBackend::new(stdout());
     let mut terminal = Terminal::new(backend)?;
-    let mut app = App::new()?;
+    let mut app = App::new(connection::gather_all()?);
     let mut last_refresh = Instant::now();
 
     loop {
@@ -159,7 +169,7 @@ fn run_app() -> anyhow::Result<()> {
         }
 
         if last_refresh.elapsed() >= Duration::from_secs(2) {
-            app.refresh().ok();
+            app.refresh();
             last_refresh = Instant::now();
         }
     }
@@ -246,7 +256,7 @@ fn handle_input(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
             app.table_state.select(Some(0));
         }
         KeyCode::Char('r') => {
-            app.refresh().ok();
+            app.refresh();
         }
         _ => {}
     }
@@ -256,7 +266,7 @@ fn draw(frame: &mut ratatui::Frame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(if app.refresh_error.is_some() { 5 } else { 3 }),
             Constraint::Min(5),
             Constraint::Length(3),
             Constraint::Length(1),
@@ -284,7 +294,7 @@ fn draw_header(frame: &mut ratatui::Frame, area: Rect, app: &App) {
     };
 
     let title = format!(" NetPeek  host: {} ", app.hostname);
-    let header = Paragraph::new(Line::from(vec![
+    let mut lines = vec![Line::from(vec![
         Span::styled(
             title,
             Style::default()
@@ -296,16 +306,19 @@ fn draw_header(frame: &mut ratatui::Frame, area: Rect, app: &App) {
             format!("[{}]", view_label),
             Style::default().fg(Color::Yellow),
         ),
-        Span::styled(
-            if app.stale {
-                "  REFRESH FAILED: showing old data"
-            } else {
-                ""
-            },
-            Style::default().fg(Color::Red),
-        ),
-    ]))
-    .block(Block::default().borders(Borders::ALL));
+    ])];
+    if let Some(error) = &app.refresh_error {
+        let red = Style::default().fg(Color::Red);
+        lines.push(Line::styled(
+            format!(
+                " REFRESH FAILED: showing old data. Last success: {}",
+                app.last_refresh.format("%Y-%m-%d %H:%M:%S")
+            ),
+            red,
+        ));
+        lines.push(Line::styled(format!(" {error}"), red));
+    }
+    let header = Paragraph::new(lines).block(Block::default().borders(Borders::ALL));
 
     frame.render_widget(header, area);
 }
@@ -491,4 +504,32 @@ fn draw_footer(frame: &mut ratatui::Frame, area: Rect, app: &App) {
     };
 
     frame.render_widget(Paragraph::new(content), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+
+    fn render(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn failed_refresh_shows_error_and_last_success_until_recovery() {
+        let mut app = App::new(Vec::new());
+        assert!(!render(&mut app).contains("REFRESH FAILED"));
+
+        let last_success = app.last_refresh.format("%Y-%m-%d %H:%M:%S").to_string();
+        app.apply_refresh(Err(anyhow::anyhow!("cannot read /proc/net/tcp")));
+        let screen = render(&mut app);
+        assert!(screen.contains("REFRESH FAILED"));
+        assert!(screen.contains(&last_success));
+        assert!(screen.contains("cannot read /proc/net/tcp"));
+
+        app.apply_refresh(Ok(Vec::new()));
+        assert!(!render(&mut app).contains("REFRESH FAILED"));
+    }
 }

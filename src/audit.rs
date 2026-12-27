@@ -1,4 +1,4 @@
-use crate::connection::{self, Connection};
+use crate::connection::{self, Connection, Protocol};
 use crate::process;
 
 use std::collections::HashMap;
@@ -16,28 +16,29 @@ struct AuditFinding {
     detail: String,
 }
 
-const SENSITIVE_PORTS: &[(u16, &str)] = &[
-    (3306, "MySQL"),
-    (5432, "PostgreSQL"),
-    (6379, "Redis"),
-    (27017, "MongoDB"),
-    (9200, "Elasticsearch"),
-    (11211, "Memcached"),
-    (2379, "etcd"),
-    (8500, "Consul"),
+const SENSITIVE_PORTS: &[(u16, Protocol, &str)] = &[
+    (3306, Protocol::Tcp, "MySQL"),
+    (5432, Protocol::Tcp, "PostgreSQL"),
+    (6379, Protocol::Tcp, "Redis"),
+    (27017, Protocol::Tcp, "MongoDB"),
+    (9200, Protocol::Tcp, "Elasticsearch"),
+    (11211, Protocol::Tcp, "Memcached"),
+    (11211, Protocol::Udp, "Memcached"),
+    (2379, Protocol::Tcp, "etcd"),
+    (8500, Protocol::Tcp, "Consul"),
 ];
 
 const SUSPICIOUS_PORTS: &[u16] = &[4444, 5555, 1234, 31337, 6667, 6697];
 
-const LEGACY_SERVICES: &[(u16, &str)] = &[
-    (21, "FTP"),
-    (23, "Telnet"),
-    (25, "SMTP (unencrypted)"),
-    (69, "TFTP"),
-    (110, "POP3 (unencrypted)"),
-    (143, "IMAP (unencrypted)"),
-    (513, "rlogin"),
-    (514, "rsh"),
+const LEGACY_SERVICES: &[(u16, Protocol, &str)] = &[
+    (21, Protocol::Tcp, "FTP"),
+    (23, Protocol::Tcp, "Telnet"),
+    (25, Protocol::Tcp, "SMTP (unencrypted)"),
+    (69, Protocol::Udp, "TFTP"),
+    (110, Protocol::Tcp, "POP3 (unencrypted)"),
+    (143, Protocol::Tcp, "IMAP (unencrypted)"),
+    (513, Protocol::Tcp, "rlogin"),
+    (514, Protocol::Tcp, "rsh"),
 ];
 
 pub fn run() -> anyhow::Result<()> {
@@ -86,7 +87,7 @@ pub fn run() -> anyhow::Result<()> {
 
 fn check_ssh_exposure(listeners: &[&Connection], findings: &mut Vec<AuditFinding>) {
     for conn in listeners {
-        if conn.local_port == 22 && conn.is_wildcard_bind() {
+        if conn.is_on(22, Protocol::Tcp) && conn.is_wildcard_bind() {
             findings.push(AuditFinding {
                 severity: Severity::Warning,
                 message: "SSH listening on all interfaces".to_string(),
@@ -103,8 +104,8 @@ fn check_database_exposure(
     findings: &mut Vec<AuditFinding>,
 ) {
     for conn in listeners {
-        for (port, name) in SENSITIVE_PORTS {
-            if conn.local_port == *port && !conn.is_loopback_bind() {
+        for (port, protocol, name) in SENSITIVE_PORTS {
+            if conn.is_on(*port, *protocol) && !conn.is_loopback_bind() {
                 let process_name = inode_map
                     .get(&conn.inode)
                     .map(|p| p.name.as_str())
@@ -124,8 +125,8 @@ fn check_database_exposure(
 
 fn check_legacy_services(listeners: &[&Connection], findings: &mut Vec<AuditFinding>) {
     for conn in listeners {
-        for (port, name) in LEGACY_SERVICES {
-            if conn.local_port == *port {
+        for (port, protocol, name) in LEGACY_SERVICES {
+            if conn.is_on(*port, *protocol) {
                 findings.push(AuditFinding {
                     severity: Severity::Warning,
                     message: format!("Legacy service detected: {}", name),
@@ -207,16 +208,14 @@ fn check_suspicious_listening_ports(
 }
 
 fn check_absent_legacy(listeners: &[&Connection], findings: &mut Vec<AuditFinding>) {
-    let listening_ports: Vec<u16> = listeners.iter().map(|c| c.local_port).collect();
-
-    if !listening_ports.contains(&23) {
+    if !listeners.iter().any(|c| c.is_on(23, Protocol::Tcp)) {
         findings.push(AuditFinding {
             severity: Severity::Ok,
             message: "No listening Telnet service".to_string(),
             detail: String::new(),
         });
     }
-    if !listening_ports.contains(&21) {
+    if !listeners.iter().any(|c| c.is_on(21, Protocol::Tcp)) {
         findings.push(AuditFinding {
             severity: Severity::Ok,
             message: "No listening FTP service".to_string(),
@@ -228,19 +227,81 @@ fn check_absent_legacy(listeners: &[&Connection], findings: &mut Vec<AuditFindin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::{ConnectionState, Protocol};
+    use crate::connection::ConnectionState;
 
-    fn database_findings(address: &str) -> usize {
-        let conn = Connection {
-            protocol: Protocol::Tcp,
+    fn listener(address: &str, local_port: u16, protocol: Protocol) -> Connection {
+        Connection {
+            protocol,
             local_address: address.parse().unwrap(),
-            local_port: 5432,
+            local_port,
             remote_address: None,
             remote_port: None,
-            state: ConnectionState::Listen,
+            state: match protocol {
+                Protocol::Tcp => ConnectionState::Listen,
+                Protocol::Udp => ConnectionState::Close,
+            },
             inode: 1,
             uid: 1000,
-        };
+        }
+    }
+
+    /// Messages from every rule that matches a listener by port and protocol.
+    fn service_messages(port: u16, protocol: Protocol) -> Vec<String> {
+        let conn = listener("0.0.0.0", port, protocol);
+        let mut findings = Vec::new();
+        check_ssh_exposure(&[&conn], &mut findings);
+        check_database_exposure(&[&conn], &HashMap::new(), &mut findings);
+        check_legacy_services(&[&conn], &mut findings);
+        check_absent_legacy(&[&conn], &mut findings);
+        findings.into_iter().map(|f| f.message).collect()
+    }
+
+    #[test]
+    fn service_rules_match_protocol_and_port() {
+        use Protocol::{Tcp, Udp};
+        let absent = ["No listening Telnet service", "No listening FTP service"];
+
+        // Same port on the wrong protocol: no warning, and absence checks still pass
+        for (port, protocol) in [
+            (22, Udp),
+            (5432, Udp),
+            (23, Udp),
+            (21, Udp),
+            (514, Udp),
+            (69, Tcp),
+        ] {
+            assert_eq!(
+                service_messages(port, protocol),
+                absent,
+                "{port}/{protocol}"
+            );
+        }
+
+        assert_eq!(
+            service_messages(22, Tcp)[0],
+            "SSH listening on all interfaces"
+        );
+        assert_eq!(
+            service_messages(23, Tcp),
+            [
+                "Legacy service detected: Telnet",
+                "No listening FTP service"
+            ]
+        );
+        assert_eq!(
+            service_messages(69, Udp)[0],
+            "Legacy service detected: TFTP"
+        );
+        for protocol in [Tcp, Udp] {
+            assert_eq!(
+                service_messages(11211, protocol)[0],
+                "Database exposed beyond localhost: Memcached"
+            );
+        }
+    }
+
+    fn database_findings(address: &str) -> usize {
+        let conn = listener(address, 5432, Protocol::Tcp);
         let mut findings = Vec::new();
         check_database_exposure(&[&conn], &HashMap::new(), &mut findings);
         findings.len()

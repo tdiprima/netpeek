@@ -97,6 +97,10 @@ impl Connection {
         }
     }
 
+    pub fn is_on(&self, port: u16, protocol: Protocol) -> bool {
+        self.local_port == port && self.protocol == protocol
+    }
+
     pub fn is_established(&self) -> bool {
         self.state == ConnectionState::Established
     }
