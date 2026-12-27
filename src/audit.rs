@@ -104,7 +104,7 @@ fn check_database_exposure(
 ) {
     for conn in listeners {
         for (port, name) in SENSITIVE_PORTS {
-            if conn.local_port == *port && conn.is_wildcard_bind() {
+            if conn.local_port == *port && !conn.is_loopback_bind() {
                 let process_name = inode_map
                     .get(&conn.inode)
                     .map(|p| p.name.as_str())
@@ -222,5 +222,41 @@ fn check_absent_legacy(listeners: &[&Connection], findings: &mut Vec<AuditFindin
             message: "No listening FTP service".to_string(),
             detail: String::new(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::{ConnectionState, Protocol};
+
+    fn database_findings(address: &str) -> usize {
+        let conn = Connection {
+            protocol: Protocol::Tcp,
+            local_address: address.parse().unwrap(),
+            local_port: 5432,
+            remote_address: None,
+            remote_port: None,
+            state: ConnectionState::Listen,
+            inode: 1,
+            uid: 1000,
+        };
+        let mut findings = Vec::new();
+        check_database_exposure(&[&conn], &HashMap::new(), &mut findings);
+        findings.len()
+    }
+
+    #[test]
+    fn database_on_non_loopback_address_is_flagged() {
+        for address in ["0.0.0.0", "::", "10.0.0.5", "fd00::5", "::ffff:10.0.0.5"] {
+            assert_eq!(database_findings(address), 1, "{address}");
+        }
+    }
+
+    #[test]
+    fn database_on_loopback_address_is_not_flagged() {
+        for address in ["127.0.0.1", "127.0.0.53", "::1", "::ffff:127.0.0.1"] {
+            assert_eq!(database_findings(address), 0, "{address}");
+        }
     }
 }

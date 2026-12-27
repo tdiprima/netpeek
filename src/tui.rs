@@ -36,6 +36,7 @@ struct App {
     searching: bool,
     hostname: String,
     should_quit: bool,
+    stale: bool,
 }
 
 impl App {
@@ -55,6 +56,7 @@ impl App {
             searching: false,
             hostname,
             should_quit: false,
+            stale: false,
         };
         app.refresh()?;
         if !app.filtered_connections().is_empty() {
@@ -64,7 +66,9 @@ impl App {
     }
 
     fn refresh(&mut self) -> anyhow::Result<()> {
-        self.connections = connection::gather_all()?;
+        let result = connection::gather_all();
+        self.stale = result.is_err();
+        self.connections = result?;
         self.inode_map = process::map_inodes_to_processes();
         Ok(())
     }
@@ -291,6 +295,14 @@ fn draw_header(frame: &mut ratatui::Frame, area: Rect, app: &App) {
         Span::styled(
             format!("[{}]", view_label),
             Style::default().fg(Color::Yellow),
+        ),
+        Span::styled(
+            if app.stale {
+                "  REFRESH FAILED: showing old data"
+            } else {
+                ""
+            },
+            Style::default().fg(Color::Red),
         ),
     ]))
     .block(Block::default().borders(Borders::ALL));

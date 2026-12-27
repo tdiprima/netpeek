@@ -1,5 +1,6 @@
 use std::fmt;
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use anyhow::Context;
@@ -103,6 +104,11 @@ impl Connection {
     pub fn is_wildcard_bind(&self) -> bool {
         self.local_address.is_unspecified()
     }
+
+    pub fn is_loopback_bind(&self) -> bool {
+        // to_canonical unwraps ::ffff:127.0.0.1, which Ipv6Addr::is_loopback misses
+        self.local_address.to_canonical().is_loopback()
+    }
 }
 
 pub fn gather_all() -> anyhow::Result<Vec<Connection>> {
@@ -116,12 +122,26 @@ pub fn gather_all() -> anyhow::Result<Vec<Connection>> {
     ];
 
     for (path, protocol, is_ipv6) in &sources {
-        if let Ok(content) = fs::read_to_string(path) {
+        if let Some(content) = read_source(path, *is_ipv6)? {
             connections.extend(parse_proc_net(&content, *protocol, *is_ipv6)?);
         }
     }
 
     Ok(connections)
+}
+
+/// Returns `None` only when the kernel has no IPv6 support, so the file does not exist.
+fn read_source(path: &str, is_ipv6: bool) -> anyhow::Result<Option<String>> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if is_ipv6 && e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {path}")),
+    };
+    // The kernel always writes a header row; an empty file means it is masked (e.g. by a container)
+    if content.is_empty() {
+        anyhow::bail!("cannot read {path}: file is empty, expected a header row");
+    }
+    Ok(Some(content))
 }
 
 fn parse_proc_net(
@@ -230,6 +250,22 @@ fn parse_ipv6_hex(hex: &str) -> anyhow::Result<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_source_is_skipped_only_for_ipv6() {
+        let missing = "/nonexistent/proc/net/tcp";
+        assert!(read_source(missing, true).unwrap().is_none());
+        assert!(read_source(missing, false).is_err());
+    }
+
+    #[test]
+    fn unreadable_or_empty_source_errors() {
+        // A directory exists but cannot be read as a file; /dev/null reads as empty
+        for path in ["/", "/dev/null"] {
+            assert!(read_source(path, false).is_err());
+            assert!(read_source(path, true).is_err());
+        }
+    }
 
     #[test]
     fn parse_ipv4_loopback() {
