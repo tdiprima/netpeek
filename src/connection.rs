@@ -6,6 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+pub const SUSPICIOUS_PORTS: &[u16] = &[4444, 5555, 1234, 31337, 6667, 6697];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Protocol {
     Tcp,

@@ -51,11 +51,11 @@ fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     result
 }
 
-pub fn save() -> anyhow::Result<()> {
+fn current_entries() -> anyhow::Result<Vec<BaselineEntry>> {
     let connections = connection::gather_all()?;
     let inode_map = process::map_inodes_to_processes();
 
-    let entries: Vec<BaselineEntry> = connections
+    Ok(connections
         .iter()
         .filter(|c| c.is_listening())
         .map(|conn| {
@@ -70,7 +70,11 @@ pub fn save() -> anyhow::Result<()> {
                 local_address: conn.local_address.to_string(),
             }
         })
-        .collect();
+        .collect())
+}
+
+pub fn save() -> anyhow::Result<()> {
+    let entries = current_entries()?;
 
     let hostname = hostname::get()
         .map(|h| h.to_string_lossy().to_string())
@@ -100,25 +104,7 @@ pub fn check() -> anyhow::Result<()> {
 
     let baseline: Baseline = serde_json::from_str(&baseline_json)?;
 
-    let connections = connection::gather_all()?;
-    let inode_map = process::map_inodes_to_processes();
-
-    let current_listeners: Vec<BaselineEntry> = connections
-        .iter()
-        .filter(|c| c.is_listening())
-        .map(|conn| {
-            let process_name = inode_map
-                .get(&conn.inode)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "unknown".to_string());
-            BaselineEntry {
-                port: conn.local_port,
-                protocol: conn.protocol,
-                process_name,
-                local_address: conn.local_address.to_string(),
-            }
-        })
-        .collect();
+    let current_listeners = current_entries()?;
 
     println!("\nNETWORK CHANGES SINCE {}\n", baseline.timestamp);
 

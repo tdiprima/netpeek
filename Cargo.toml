@@ -2,6 +2,7 @@
 name = "netpeek"
 version = "0.4.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Security-aware network connection viewer for Linux"
 license = "MIT"
 

@@ -114,7 +114,7 @@ Streams connection events as they happen. New connections print in green, ended 
 ### Requirements
 
 - **Linux** (reads from `/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`, `/proc/net/udp6`)
-- **Rust 1.85+** (2024 edition)
+- **Rust 1.88+** (2024 edition)
 
 ## License
 

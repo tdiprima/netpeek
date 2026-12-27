@@ -1,4 +1,4 @@
-use crate::connection::{self, Connection, Protocol};
+use crate::connection::{self, Connection, Protocol, SUSPICIOUS_PORTS};
 use crate::process;
 
 use std::collections::HashMap;
@@ -27,8 +27,6 @@ const SENSITIVE_PORTS: &[(u16, Protocol, &str)] = &[
     (2379, Protocol::Tcp, "etcd"),
     (8500, Protocol::Tcp, "Consul"),
 ];
-
-const SUSPICIOUS_PORTS: &[u16] = &[4444, 5555, 1234, 31337, 6667, 6697];
 
 const LEGACY_SERVICES: &[(u16, Protocol, &str)] = &[
     (21, Protocol::Tcp, "FTP"),

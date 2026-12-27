@@ -1,11 +1,9 @@
-use crate::connection::{self, Connection};
+use crate::connection::{self, Connection, SUSPICIOUS_PORTS};
 use crate::process;
 
 use std::collections::HashSet;
 use std::thread;
 use std::time::Duration;
-
-const SUSPICIOUS_PORTS: &[u16] = &[4444, 5555, 1234, 31337, 6667, 6697];
 
 pub fn run() -> anyhow::Result<()> {
     println!("NetPeek Watch Mode \u{2014} press Ctrl+C to stop\n");
