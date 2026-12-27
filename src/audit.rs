@@ -53,7 +53,7 @@ pub fn run() -> anyhow::Result<()> {
     check_ssh_exposure(&listeners, &mut findings);
     check_database_exposure(&listeners, &inode_map, &mut findings);
     check_legacy_services(&listeners, &mut findings);
-    check_suspicious_outbound(&established, &inode_map, &mut findings);
+    check_suspicious_remote_ports(&established, &inode_map, &mut findings);
     check_root_network_processes(&listeners, &inode_map, &mut findings);
     check_suspicious_listening_ports(&listeners, &inode_map, &mut findings);
     check_absent_legacy(&listeners, &mut findings);
@@ -136,7 +136,7 @@ fn check_legacy_services(listeners: &[&Connection], findings: &mut Vec<AuditFind
     }
 }
 
-fn check_suspicious_outbound(
+fn check_suspicious_remote_ports(
     established: &[&Connection],
     inode_map: &HashMap<u64, process::ProcessInfo>,
     findings: &mut Vec<AuditFinding>,
@@ -155,8 +155,8 @@ fn check_suspicious_outbound(
                 .unwrap_or_else(|| "unknown".to_string());
             findings.push(AuditFinding {
                 severity: Severity::Warning,
-                message: "Unusual outbound connection".to_string(),
-                detail: format!("{} -> {}:{}", process_name, remote, remote_port),
+                message: "Connection with unusual remote port".to_string(),
+                detail: format!("{} <-> {}:{}", process_name, remote, remote_port),
             });
         }
     }
@@ -258,5 +258,26 @@ mod tests {
         for address in ["127.0.0.1", "127.0.0.53", "::1", "::ffff:127.0.0.1"] {
             assert_eq!(database_findings(address), 0, "{address}");
         }
+    }
+
+    #[test]
+    fn suspicious_remote_port_finding_does_not_claim_direction() {
+        // Inbound to local SSH from a client using source port 4444
+        let conn = Connection {
+            protocol: Protocol::Tcp,
+            local_address: "10.0.0.5".parse().unwrap(),
+            local_port: 22,
+            remote_address: Some("10.0.0.9".parse().unwrap()),
+            remote_port: Some(4444),
+            state: ConnectionState::Established,
+            inode: 1,
+            uid: 0,
+        };
+        let mut findings = Vec::new();
+        check_suspicious_remote_ports(&[&conn], &HashMap::new(), &mut findings);
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].message, "Connection with unusual remote port");
+        assert_eq!(findings[0].detail, "unknown <-> 10.0.0.9:4444");
     }
 }

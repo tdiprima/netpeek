@@ -1,9 +1,11 @@
 use crate::connection::{self, Protocol};
 use crate::process;
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct BaselineEntry {
@@ -26,6 +28,27 @@ fn baseline_path() -> PathBuf {
         .join("netpeek");
     fs::create_dir_all(&config_dir).ok();
     config_dir.join("baseline.json")
+}
+
+/// Replaces `path` only after the new contents are fully on disk.
+fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    // Follow a symlinked baseline instead of replacing the link; fails harmlessly on first save
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Same directory as the target, because rename is atomic only within one filesystem
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+
+    let result = File::create(&tmp).and_then(|mut file| {
+        if let Ok(existing) = fs::metadata(&path) {
+            file.set_permissions(existing.permissions())?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path)
+    });
+    if result.is_err() {
+        fs::remove_file(&tmp).ok();
+    }
+    result
 }
 
 pub fn save() -> anyhow::Result<()> {
@@ -61,7 +84,8 @@ pub fn save() -> anyhow::Result<()> {
 
     let path = baseline_path();
     let json = serde_json::to_string_pretty(&baseline)?;
-    fs::write(&path, json)?;
+    write_atomic(&path, json.as_bytes())
+        .with_context(|| format!("cannot save baseline to {}", path.display()))?;
 
     println!("Baseline saved to {}", path.display());
     println!("  {} listening services recorded", baseline.entries.len());
@@ -148,6 +172,37 @@ mod tests {
             process_name: process_name.to_string(),
             local_address: local_address.to_string(),
         }
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("netpeek-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn write_atomic_replaces_contents_and_leaves_no_temp_file() {
+        let dir = test_dir("replace");
+        let path = dir.join("baseline.json");
+        write_atomic(&path, b"old").unwrap();
+        write_atomic(&path, b"new").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_failure_keeps_existing_baseline() {
+        let dir = test_dir("failure");
+        let path = dir.join("baseline.json");
+        fs::write(&path, b"old").unwrap();
+        // A directory at the temp path makes the write fail
+        fs::create_dir(dir.join(format!("baseline.json.{}.tmp", std::process::id()))).unwrap();
+
+        assert!(write_atomic(&path, b"new").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
