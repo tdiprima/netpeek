@@ -16,7 +16,7 @@ Instead of raw socket tables, you get a live, searchable view of every connectio
 
 Beyond visibility, PortSentry is opinionated about security:
 
-- **Audit mode** scans for databases bound to any non-loopback address, SSH exposed on all interfaces, legacy services like Telnet and FTP, root-owned processes on unprivileged ports, and connections whose remote port is commonly abused (4444, 31337, 6667, etc.). It flags findings as unusual and lets you investigate, rather than declaring anything malicious.
+- **Audit mode** scans for databases bound to any non-loopback address, SSH exposed on all interfaces, legacy services like Telnet and FTP, root-owned sockets on unprivileged ports, and connections whose remote port is commonly abused (4444, 31337, 6667, etc.). It flags findings as unusual and lets you investigate, rather than declaring anything malicious.
 - **Baseline diffing** snapshots your listening services to JSON, then compares against the current state on demand. New listener appeared since Monday? Removed service? PortSentry shows exactly what changed and which process is responsible.
 - **Watch mode** streams connection changes in real-time, logging new and ended connections with timestamps and flagging suspicious port activity.
 
@@ -88,7 +88,7 @@ Navigate with arrow keys or `j`/`k`. Filter to listening ports with `l`, establi
 netpeek --audit
 ```
 
-Non-interactive scan that checks for exposed databases (MySQL, PostgreSQL, Redis, MongoDB, Elasticsearch, Memcached, etcd, Consul), wildcard-bound SSH, legacy services (FTP, Telnet, rlogin, rsh, unencrypted SMTP/POP3/IMAP), suspicious listening ports, root processes on unprivileged ports, and connections with unusual remote ports.
+Non-interactive scan that checks for exposed databases (MySQL, PostgreSQL, Redis, MongoDB, Elasticsearch, Memcached, etcd, Consul), wildcard-bound SSH, legacy services (FTP, Telnet, rlogin, rsh, unencrypted SMTP/POP3/IMAP), suspicious listening ports, root-owned sockets on unprivileged ports, and connections with unusual remote ports.
 
 ### Baseline Diffing
 

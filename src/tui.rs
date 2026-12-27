@@ -2,20 +2,14 @@ use crate::connection::{self, Connection, ConnectionState};
 use crate::process::{self, ProcessInfo};
 
 use chrono::{DateTime, Local};
-use crossterm::ExecutableCommand;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
-use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-};
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
+use ratatui::DefaultTerminal;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
 
 use std::collections::HashMap;
-use std::io::stdout;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,20 +132,16 @@ impl App {
 }
 
 pub fn run() -> anyhow::Result<()> {
-    enable_raw_mode()?;
-    stdout().execute(EnterAlternateScreen)?;
-
-    let result = run_app();
-
-    disable_raw_mode()?;
-    stdout().execute(LeaveAlternateScreen)?;
-
+    // try_init also installs a panic hook that restores the terminal before the message prints
+    let result = ratatui::try_init()
+        .map_err(anyhow::Error::from)
+        .and_then(run_app);
+    // Runs even when try_init fails, because it may have enabled raw mode first
+    ratatui::restore();
     result
 }
 
-fn run_app() -> anyhow::Result<()> {
-    let backend = CrosstermBackend::new(stdout());
-    let mut terminal = Terminal::new(backend)?;
+fn run_app(mut terminal: DefaultTerminal) -> anyhow::Result<()> {
     let mut app = App::new(connection::gather_all()?);
     let mut last_refresh = Instant::now();
 
@@ -509,6 +499,7 @@ fn draw_footer(frame: &mut ratatui::Frame, area: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     fn render(app: &mut App) -> String {

@@ -55,7 +55,7 @@ pub fn run() -> anyhow::Result<()> {
     check_database_exposure(&listeners, &inode_map, &mut findings);
     check_legacy_services(&listeners, &mut findings);
     check_suspicious_remote_ports(&established, &inode_map, &mut findings);
-    check_root_network_processes(&listeners, &inode_map, &mut findings);
+    check_root_owned_sockets(&listeners, &inode_map, &mut findings);
     check_suspicious_listening_ports(&listeners, &inode_map, &mut findings);
     check_absent_legacy(&listeners, &mut findings);
 
@@ -163,12 +163,13 @@ fn check_suspicious_remote_ports(
     }
 }
 
-fn check_root_network_processes(
+fn check_root_owned_sockets(
     listeners: &[&Connection],
     inode_map: &HashMap<u64, process::ProcessInfo>,
     findings: &mut Vec<AuditFinding>,
 ) {
     for conn in listeners {
+        // conn.uid is the socket's owner; the process may have dropped root after creating it
         if conn.uid == 0 && conn.local_port > 1024 {
             let process_name = inode_map
                 .get(&conn.inode)
@@ -176,8 +177,7 @@ fn check_root_network_processes(
                 .unwrap_or("unknown");
             findings.push(AuditFinding {
                 severity: Severity::Warning,
-                message: "Process running as root with network socket on unprivileged port"
-                    .to_string(),
+                message: "Root-owned socket on unprivileged port".to_string(),
                 detail: format!("{} -> {}/{}", process_name, conn.protocol, conn.local_port),
             });
         }
@@ -298,6 +298,20 @@ mod tests {
                 "Database exposed beyond localhost: Memcached"
             );
         }
+    }
+
+    #[test]
+    fn root_owned_socket_finding_does_not_claim_process_runs_as_root() {
+        let mut conn = listener("0.0.0.0", 8080, Protocol::Tcp);
+        conn.uid = 0;
+        let mut findings = Vec::new();
+        check_root_owned_sockets(&[&conn], &HashMap::new(), &mut findings);
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings[0].message,
+            "Root-owned socket on unprivileged port"
+        );
     }
 
     fn database_findings(address: &str) -> usize {
